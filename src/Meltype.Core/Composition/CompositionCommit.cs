@@ -75,14 +75,6 @@ internal static class CompositionCommit
         // 区間分けの重みで決まらなかった確定の決まり。誤変換の報告をログから読み解けるよう、通った決まりを確定のログに書く (issue #1644)
         var rules = new List<string>();
         var text = clauses is not null ? CompositionPresentation.Composed(clauses) : CompositionPresentation.CommittedDisplay(input, env);
-        // 英語の文脈で英字だけに見えていた入力 (hello mata) は、確定するときに判定し直してかなにしない: 見えているとおりに確定する (issue #127)。
-        // 文脈がない単独の語 (mine → みね) は、今までどおり確定時の判定に任せる
-        if (clauses is null && input.Text.Mode == DisplayMode.Auto && !input.Text.KanaInput && env.Context().PrecedingEnglish == true && CompositionPresentation.CurrentDisplay(input, env, final: false) is { Length: > 0 } shown &&
-            shown.All(char.IsAsciiLetter) && shown != text.Text && text.Text.Any(c => c > 0x7F))
-        {
-            text = ComposedText.English(shown);
-            rules.Add("英語の文脈なので見えていた英字のまま (#127)");
-        }
         var english = clauses is not null ? clauses.All(c => c.IsEnglish) : CompositionText.IsAlphanumericAt(CompositionText.Read(input.Text, env), env, final: true);
         // F6〜F10 で、はっきり英字 / かなを選んで確定した語も、後から確定し直さない。
         var chosen = clauses is not null ? chosenWhole || clauses.Any(c => c.Changed) : input.Text.Mode != DisplayMode.Auto;

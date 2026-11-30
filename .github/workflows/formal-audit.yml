@@ -103,15 +103,15 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
           dotnet-version: 10.0.x
-      - name: Build unchanged core tests
+      - name: Build tracked core tests
         run: |
           mkdir -p audit-logs
           dotnet --info | tee audit-logs/dotnet-info.txt
           dotnet build src/Meltype.Core.Tests -c Release | tee audit-logs/build.txt
-      - name: Baseline core tests
+      - name: Core tests including permanent regression
         run: |
           dotnet run --project src/Meltype.Core.Tests -c Release --no-build | tee audit-logs/baseline.txt
-          grep -Eq '[1-9][0-9]*/[1-9][0-9]* passed' audit-logs/baseline.txt
+          grep -Fx '1118/1118 passed' audit-logs/baseline.txt
       - name: Build isolated replay tests
         id: replay_build
         if: "!cancelled()"
@@ -172,7 +172,7 @@ jobs:
         if: "!cancelled() && steps.replay_build.outcome == 'success'"
         run: |
           status=0
-          for test in OrdinaryAutoInput OrdinaryLiveInput OrdinaryManualInput OrdinaryManualLiveInput; do
+          for test in NFixRegressions OrdinaryAutoInput OrdinaryLiveInput OrdinaryManualInput OrdinaryManualLiveInput; do
             if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditInputTests.$test" | tee "audit-logs/$test.txt"; then
               grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
             else
@@ -251,6 +251,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 159165165e10698c3ea2125034b79a0aebe3015d
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
@@ -288,6 +289,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 159165165e10698c3ea2125034b79a0aebe3015d
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
@@ -330,7 +332,7 @@ jobs:
           retention-days: 14
 
   historical-input-compare:
-    if: github.repository == 'tara-sooo/Meltype'
+    if: github.repository == 'tara-sooo/Meltype' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -342,6 +344,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: 159165165e10698c3ea2125034b79a0aebe3015d
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:

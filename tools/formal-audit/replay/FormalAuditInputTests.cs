@@ -243,7 +243,7 @@ internal static class FormalAuditInputTests
     [Test]
     public static void NFixRegressions()
     {
-        var variant = Environment.GetEnvironmentVariable("AUDIT_N_VARIANT") ?? "shared";
+        var variant = Environment.GetEnvironmentVariable("AUDIT_N_VARIANT") ?? "remove";
         foreach (var (live, manual, ops) in new (bool, bool, int[])[]
         {
             (false, false, [19,26,9,41]), (true,false,[14,16,12,21,9,39]),
