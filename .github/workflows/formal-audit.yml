@@ -1,0 +1,107 @@
+name: Formal audit (fork only)
+on:
+  push:
+    branches: [formal-audit]
+    paths:
+      - '.github/workflows/formal-audit.yml'
+      - 'tools/formal-audit/**'
+      - 'src/Meltype.Core/**'
+      - 'src/Meltype.Core.Tests/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: formal-audit
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  models:
+    if: github.repository == 'tara-sooo/Meltype'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Z3 and verify pinned TLC distribution
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "df7cef5d37bcca879817424c001696e07fd094d68a72690449af3045fd972469  $RUNNER_TEMP/tla2tools.jar" | sha256sum --check
+          java -version
+          z3 --version
+      - name: JavaScript exploration
+        run: |
+          mkdir -p audit-logs
+          node tools/formal-audit/explore.mjs | tee audit-logs/explore.json
+          diff -u tools/formal-audit/initial-results.json audit-logs/explore.json
+      - name: TLC model checking
+        working-directory: tools/formal-audit
+        run: |
+          mkdir -p ../../audit-logs
+          java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 2 -config HostSessions.cfg HostSessions.tla | tee ../../audit-logs/tlc.txt
+          grep -F 'Model checking completed. No error has been found.' ../../audit-logs/tlc.txt
+      - name: Z3 arithmetic witness
+        if: "!cancelled()"
+        run: |
+          mkdir -p audit-logs
+          z3 tools/formal-audit/overflow.smt2 | tee audit-logs/z3.txt
+          grep -Fx sat audit-logs/z3.txt
+          grep -Fi '#x8000000000000000' audit-logs/z3.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: formal-model-logs
+          path: audit-logs/
+          if-no-files-found: warn
+          retention-days: 14
+  core:
+    if: github.repository == 'tara-sooo/Meltype'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+      - name: Build unchanged core tests
+        run: |
+          mkdir -p audit-logs
+          dotnet --info | tee audit-logs/dotnet-info.txt
+          dotnet build src/Meltype.Core.Tests -c Release | tee audit-logs/build.txt
+      - name: Baseline core tests
+        run: |
+          dotnet run --project src/Meltype.Core.Tests -c Release --no-build | tee audit-logs/baseline.txt
+          grep -Eq '[1-9][0-9]*/[1-9][0-9]* passed' audit-logs/baseline.txt
+      - name: Build isolated replay tests
+        id: replay_build
+        if: "!cancelled()"
+        run: |
+          mkdir -p audit-logs
+          cp tools/formal-audit/replay/FormalAuditKeyCounterTests.cs src/Meltype.Core.Tests/
+          dotnet build src/Meltype.Core.Tests -c Release | tee audit-logs/replay-build.txt
+      - name: Run replay candidates independently
+        if: "!cancelled() && steps.replay_build.outcome == 'success'"
+        run: |
+          mkdir -p audit-logs
+          status=0
+          for test in Import_ExplicitTotalDoesNotOverflow Import_BareGroupedTotalDiagnostic Import_ExplicitGroupedTotalControl; do
+            if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditKeyCounterTests.$test" | tee "audit-logs/$test.txt"; then
+              grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
+            else
+              status=1
+            fi
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: formal-core-logs
+          path: audit-logs/
+          if-no-files-found: warn
+          retention-days: 14
