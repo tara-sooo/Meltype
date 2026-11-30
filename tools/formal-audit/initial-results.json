@@ -1,0 +1,142 @@
+{
+  "base": "8c0853ba41efbde569875edb37ba7043893502d0",
+  "host": [
+    {
+      "mutation": "none",
+      "cap": 2,
+      "ids": 3,
+      "states": 7,
+      "edges": 511,
+      "violation": null
+    },
+    {
+      "mutation": "version",
+      "cap": 2,
+      "ids": 3,
+      "states": 1,
+      "edges": 4,
+      "violation": "invalid-version",
+      "trace": [
+        {
+          "event": {
+            "id": 0,
+            "kind": "create",
+            "valid": false,
+            "active": true,
+            "composing": false
+          },
+          "before": 0,
+          "after": 1
+        }
+      ]
+    },
+    {
+      "mutation": "composing",
+      "cap": 2,
+      "ids": 3,
+      "states": 2,
+      "edges": 9,
+      "violation": "unexpected-creation",
+      "trace": [
+        {
+          "event": {
+            "id": 0,
+            "kind": "create",
+            "valid": true,
+            "active": true,
+            "composing": true
+          },
+          "before": 0,
+          "after": 1
+        }
+      ]
+    },
+    {
+      "mutation": "cap",
+      "cap": 2,
+      "ids": 3,
+      "states": 7,
+      "edges": 348,
+      "violation": "capacity",
+      "trace": [
+        {
+          "event": {
+            "id": 0,
+            "kind": "create",
+            "valid": true,
+            "active": true,
+            "composing": false
+          },
+          "before": 0,
+          "after": 1
+        },
+        {
+          "event": {
+            "id": 1,
+            "kind": "create",
+            "valid": true,
+            "active": true,
+            "composing": false
+          },
+          "before": 1,
+          "after": 3
+        },
+        {
+          "event": {
+            "id": 2,
+            "kind": "create",
+            "valid": true,
+            "active": true,
+            "composing": false
+          },
+          "before": 3,
+          "after": 7
+        }
+      ]
+    }
+  ],
+  "counter": [
+    {
+      "input": "12345",
+      "label": "",
+      "numericGroup": "12345",
+      "parsed": "12345"
+    },
+    {
+      "input": "12,345",
+      "label": "12",
+      "numericGroup": "345",
+      "parsed": "345"
+    },
+    {
+      "input": "1,000",
+      "label": "1",
+      "numericGroup": "000",
+      "parsed": "000"
+    },
+    {
+      "input": "1,234,567",
+      "label": "1",
+      "numericGroup": "234,567",
+      "parsed": "234567"
+    },
+    {
+      "input": "Total=12,345",
+      "label": "Total",
+      "numericGroup": "12,345",
+      "parsed": "12345"
+    },
+    {
+      "input": "A,123",
+      "label": "A",
+      "numericGroup": "123",
+      "parsed": "123"
+    },
+    {
+      "input": "1,234",
+      "label": "1",
+      "numericGroup": "234",
+      "parsed": "234"
+    }
+  ]
+}
