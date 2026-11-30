@@ -117,7 +117,7 @@ jobs:
         if: "!cancelled()"
         run: |
           mkdir -p audit-logs
-          cp tools/formal-audit/replay/FormalAudit{KeyCounter,Session,Learning,Persistence,Input}Tests.cs src/Meltype.Core.Tests/
+          cp tools/formal-audit/replay/FormalAudit{KeyCounter,Session,Learning,Persistence,Input,Edit}Tests.cs src/Meltype.Core.Tests/
           dotnet build src/Meltype.Core.Tests -c Release | tee audit-logs/replay-build.txt
       - name: Run replay candidates independently
         if: "!cancelled() && steps.replay_build.outcome == 'success'"
@@ -174,6 +174,18 @@ jobs:
           status=0
           for test in NFixRegressions OrdinaryAutoInput OrdinaryLiveInput OrdinaryManualInput OrdinaryManualLiveInput; do
             if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditInputTests.$test" | tee "audit-logs/$test.txt"; then
+              grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
+            else
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Document edit safety with autocorrection enabled
+        if: "!cancelled() && steps.replay_build.outcome == 'success'"
+        run: |
+          status=0
+          for test in RewriteCapabilityMatrix DocumentEditFuzz; do
+            if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditEditTests.$test" | tee "audit-logs/$test.txt"; then
               grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
             else
               status=1
@@ -400,5 +412,32 @@ jobs:
         if: always()
         with:
           name: historical-input-${{ matrix.variant }}
+          path: audit-logs/
+          retention-days: 14
+
+  lean-edit-model:
+    if: github.repository == 'tara-sooo/Meltype'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install exact Lean toolchain release
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/lean.tar.zst" https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Check edit safety theorems and executable examples
+        run: |
+          mkdir -p audit-logs
+          lean --version | tee audit-logs/lean-version.txt
+          grep -F '4.19.0' audit-logs/lean-version.txt
+          lean -DwarningAsError=true tools/formal-audit/EditSafety.lean | tee audit-logs/lean-proof.txt
+          if grep -F 'sorryAx' audit-logs/lean-proof.txt; then exit 1; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: lean-edit-model-logs
           path: audit-logs/
           retention-days: 14
