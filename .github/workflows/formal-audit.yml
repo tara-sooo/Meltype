@@ -282,7 +282,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [shared, narrow]
+        variant: [shared, narrow, remove]
     env:
       AUDIT_N_VARIANT: ${{ matrix.variant }}
     steps:
@@ -332,11 +332,11 @@ jobs:
   historical-input-compare:
     if: github.repository == 'tara-sooo/Meltype'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, shared, narrow]
+        variant: [baseline, shared, narrow, remove]
     env:
       AUDIT_N_VARIANT: ${{ matrix.variant }}
     steps:
@@ -353,14 +353,46 @@ jobs:
             python3 tools/formal-audit/fix_n_candidate.py "$AUDIT_N_VARIANT"
           fi
           git diff -- src/Meltype.Core | tee audit-logs/variant.patch
+          dotnet build src/Meltype.Core.Tests -c Release
+      - name: Original suite for removal candidate
+        if: matrix.variant == 'remove'
+        run: |
+          dotnet run --project src/Meltype.Core.Tests -c Release --no-build | tee audit-logs/original-tests.txt
+          grep -Fx '1114/1114 passed' audit-logs/original-tests.txt
+      - name: Build comparison tests
+        id: comparison_build
+        if: "!cancelled()"
+        run: |
           cp tools/formal-audit/replay/FormalAuditInputTests.cs src/Meltype.Core.Tests/
           dotnet build src/Meltype.Core.Tests -c Release
       - name: Observe every case without short-circuiting
+        if: "!cancelled() && steps.comparison_build.outcome == 'success'"
         run: |
           dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- FormalAuditInputTests.CompareHistoricalBehavior | tee audit-logs/historical-input.txt
           grep -Fx '1/1 passed' audit-logs/historical-input.txt
           grep '^COMPARE ' audit-logs/historical-input.txt | sed 's/^COMPARE //' > audit-logs/observations.jsonl
           test "$(wc -l < audit-logs/observations.jsonl)" -eq 88
+      - name: Probe wider English-context input corpus
+        if: "!cancelled() && steps.comparison_build.outcome == 'success'"
+        run: |
+          dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- FormalAuditInputTests.EnglishContextProbe | tee audit-logs/probe.txt
+          grep -Fx '1/1 passed' audit-logs/probe.txt
+          grep '^PROBE ' audit-logs/probe.txt | sed 's/^PROBE //' > audit-logs/probe.jsonl
+          expected=$(sed -n 's/^probe count: //p' audit-logs/probe.txt)
+          test -n "$expected"
+          test "$(wc -l < audit-logs/probe.jsonl)" -eq "$expected"
+      - name: Removal candidate regression and fuzzing
+        if: "!cancelled() && steps.comparison_build.outcome == 'success' && matrix.variant == 'remove'"
+        run: |
+          status=0
+          for test in NFixRegressions OrdinaryAutoInput OrdinaryLiveInput OrdinaryManualInput OrdinaryManualLiveInput; do
+            if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditInputTests.$test" | tee "audit-logs/$test.txt"; then
+              grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
+            else
+              status=1
+            fi
+          done
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

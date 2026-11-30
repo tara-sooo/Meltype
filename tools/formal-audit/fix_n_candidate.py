@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 variant = sys.argv[1]
-assert variant in ("shared", "narrow")
+assert variant in ("shared", "narrow", "remove")
 root = Path("src/Meltype.Core/Composition")
 def once(s, old, new):
     assert s.count(old) == 1, old
@@ -14,6 +14,9 @@ start = s.index("        // 英語の文脈で英字だけに見えていた入�
 end = s.index("        var english = clauses is not null ?", start)
 old = s[start:end]
 assert "text = ComposedText.English(shown);" in old and "#127" in old
+if variant == "remove":
+    p.write_text(s[:start] + s[end:])
+    sys.exit(0)
 s = s[:start] + '''        if (clauses is null)
         {
             text = CompositionPresentation.ResolveEnglishCommit(input, env, text, out var keptEnglish);

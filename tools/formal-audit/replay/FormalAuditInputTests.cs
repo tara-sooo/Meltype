@@ -252,7 +252,7 @@ internal static class FormalAuditInputTests
         {
             var f = new Field(live, manual);
             foreach (var op in ops.Take(ops.Length-1)) Apply(f, op);
-            var expected = variant == "narrow" ? "ん" : "n";
+            var expected = variant is "narrow" or "remove" ? "ん" : "n";
             Assert.Equal(expected, f.View?.Text, $"variant={variant}, ops={string.Join(",",ops)}");
             Apply(f, ops[^1]);
             Console.WriteLine($"N regression: {string.Join(",",ops)} -> {expected}, match");
@@ -342,6 +342,36 @@ internal static class FormalAuditInputTests
             }
         }
         Assert.True(errors.Count == 0, string.Join("; ", errors));
+    }
+
+    // Target the removed rule: type after an actually committed English word.
+    // Observe every case, including complete words, unfinished prefixes and n-ending strings.
+    [Test]
+    public static void EnglishContextProbe()
+    {
+        var words = Enumerable.Range('a', 26).Select(c => ((char)c).ToString())
+            .Concat(Enumerable.Range('a', 26).Select(c => ((char)c).ToString() + "n"))
+            .Concat(new[] { "nnn", "kan", "shin", "pen", "pan", "ten", "tan", "bin", "fun", "man", "run", "in", "on", "an",
+                "mine", "mata", "kore", "tama", "hana", "tomo", "matador", "insta", "instal", "amazon", "amaz", "mala", "mits",
+                "bookoff", "sushi", "sushiga", "matane", "python", "docs", "konn", "nihon", "shinbun", "hello", "testsur",
+                "N", "KN", "Kan", "n'", "anb", "api", "issue", "koreha", "zen", "zenzai", "n2", "nnn" })
+            .Distinct(StringComparer.Ordinal).ToArray();
+        foreach (bool live in new[] { false, true })
+        foreach (string context in new[] { "hello", "GitHub" })
+        foreach (string raw in words)
+        {
+            var f = new Field(live, false, true);
+            f.Type(context);
+            f.Key(VirtualKeys.Space, ' ');
+            var prefix = f.Before;
+            f.Type(raw);
+            var before = f.Before;
+            var shown = f.View?.Text;
+            var r = f.Send(new ImeEvent.CommitRequested());
+            var added = f.Before.StartsWith(before, StringComparison.Ordinal) ? f.Before[before.Length..] : null;
+            Console.WriteLine("PROBE " + System.Text.Json.JsonSerializer.Serialize(new { live, context, raw, prefix, before, shown, added, final = f.Before, remaining = f.View?.Text }));
+        }
+        Console.WriteLine($"probe count: {words.Length * 4}");
     }
 
     [Test] public static void OrdinaryAutoInput() => Explore(false, false, 20261201);
