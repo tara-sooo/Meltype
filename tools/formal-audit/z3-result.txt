@@ -1,0 +1,8 @@
+Z3 native library (libz3) via Z3_eval_smtlib2_string; local container execution.
+Input: overflow.smt2 (QF_BV signed 64-bit arithmetic).
+Output:
+sat
+((a #x7fffffffffffffff)
+ (b #x0000000000000001)
+ ((bvadd a b) #x8000000000000000))
+This is an arithmetic witness, not a C# runtime test.
