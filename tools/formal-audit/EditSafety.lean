@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Meltype Contributors
--- Abstract UTF-16 units, not C# semantics. The protected regions are never
+-- Abstract UTF-16 units, not C# semantics. The boundaryPair regions are never
 -- part of the editable window; moving outside the window is not modeled.
 namespace EditSafety
 
@@ -33,7 +33,8 @@ def payload (d : Doc) (e : Edit) : Units × Units :=
     (d.before, e.fallback)
 
 def step (d : Doc) (e : Edit) : Doc :=
-  let (retained, inserted) := payload d e
+  let retained := (payload d e).1
+  let inserted := (payload d e).2
   let pos := inserted.length - e.caretBack
   { left := d.left, before := retained ++ inserted.take pos,
     after := inserted.drop pos ++ d.after, right := d.right }
@@ -42,7 +43,7 @@ def run (d : Doc) : List Edit → Doc
   | [] => d
   | e :: es => run (step d e) es
 
-def protected (d : Doc) := (d.left, d.right)
+def boundaryPair (d : Doc) := (d.left, d.right)
 
 def render (d : Doc) : Units := d.left ++ d.before ++ d.after ++ d.right
 
@@ -57,12 +58,12 @@ theorem no_permission (d : Doc) (e : Edit)
   simp [authorized, h, nonempty]
 
 theorem step_preserves (d : Doc) (e : Edit) :
-    protected (step d e) = protected d := by
+    boundaryPair (step d e) = boundaryPair d := by
   rfl
 
 -- Universal quantification over arbitrary edit sequences (not bounded model checking).
 theorem run_preserves (d : Doc) (es : List Edit) :
-    protected (run d es) = protected d := by
+    boundaryPair (run d es) = boundaryPair d := by
   induction es generalizing d with
   | nil => rfl
   | cons e es ih =>
