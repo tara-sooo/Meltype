@@ -44,6 +44,18 @@ jobs:
           mkdir -p ../../audit-logs
           java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 2 -config HostSessions.cfg HostSessions.tla | tee ../../audit-logs/tlc.txt
           grep -F 'Model checking completed. No error has been found.' ../../audit-logs/tlc.txt
+      - name: Async session specification and mutation control
+        working-directory: tools/formal-audit
+        run: |
+          mkdir -p ../../audit-logs
+          java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 2 -config AsyncSessions.cfg AsyncSessions.tla | tee ../../audit-logs/async-tlc.txt
+          grep -F 'Model checking completed. No error has been found.' ../../audit-logs/async-tlc.txt
+          set +e
+          java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 2 -config AsyncSessions-mutant.cfg AsyncSessions.tla 2>&1 | tee ../../audit-logs/async-mutant.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -ne 0
+          grep -F 'Invariant NoStale is violated' ../../audit-logs/async-mutant.txt
       - name: Z3 arithmetic witness
         if: "!cancelled()"
         run: |
@@ -83,7 +95,7 @@ jobs:
         if: "!cancelled()"
         run: |
           mkdir -p audit-logs
-          cp tools/formal-audit/replay/FormalAuditKeyCounterTests.cs src/Meltype.Core.Tests/
+          cp tools/formal-audit/replay/*.cs src/Meltype.Core.Tests/
           dotnet build src/Meltype.Core.Tests -c Release | tee audit-logs/replay-build.txt
       - name: Run replay candidates independently
         if: "!cancelled() && steps.replay_build.outcome == 'success'"
@@ -92,6 +104,18 @@ jobs:
           status=0
           for test in Import_ExplicitTotalDoesNotOverflow Import_BareGroupedTotalDiagnostic Import_ExplicitGroupedTotalControl; do
             if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditKeyCounterTests.$test" | tee "audit-logs/$test.txt"; then
+              grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
+            else
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Multi-session replay and differential fuzz
+        if: "!cancelled() && steps.replay_build.outcome == 'success'"
+        run: |
+          status=0
+          for test in RealHostCapacityAndInvalidEvent MultiplexedSessionsDifferentialFuzz DelayedConversionDoesNotReviveDestroyedField; do
+            if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditSessionTests.$test" | tee "audit-logs/$test.txt"; then
               grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
             else
               status=1
