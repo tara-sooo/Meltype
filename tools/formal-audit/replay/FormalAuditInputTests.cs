@@ -21,6 +21,7 @@ internal static class FormalAuditInputTests
         public CompositionView? View;
         public readonly TestSession Session;
         public int Events;
+        public bool Trace;
         public Field(bool live, bool manual)
         {
             Session = new TestSession(() => new Settings
@@ -54,6 +55,7 @@ internal static class FormalAuditInputTests
                     Before = Before[..^edit.CaretBack];
                 }
             }
+            if (Trace) Console.WriteLine($"EVENT {e.GetType().Name}: before={System.Text.Json.JsonSerializer.Serialize(Before)} after={System.Text.Json.JsonSerializer.Serialize(After)} result={r.ToJson()}");
             View = r.View;
             if (View is { } v)
             {
@@ -209,6 +211,27 @@ internal static class FormalAuditInputTests
             events += f.Events;
         }
         Console.WriteLine($"formal input: completed={budget}, events={events}, shapes={seen.Count}, corpus={corpus.Count}, seed={seed}");
+    }
+
+    [Test]
+    public static void DiagnoseN()
+    {
+        foreach (var (live, manual, ops) in new (bool, bool, int[])[]
+        {
+            (false, false, [19,26,9,41]), (true,false,[14,16,12,21,9,39]),
+            (true,true,[10,41,9,41]), (false,false,[9])
+        })
+        {
+            Console.WriteLine($"CASE live={live} manual={manual} ops={string.Join(",",ops)}");
+            var f = new Field(live,manual) { Trace = true };
+            try
+            {
+                foreach (var op in ops) { Console.WriteLine($"OP {op}"); Apply(f,op); }
+                if (f.View is not null) f.Finish(false);
+                Console.WriteLine("RESULT MATCH");
+            }
+            catch (Exception ex) { Console.WriteLine("RESULT " + ex.Message); }
+        }
     }
 
     [Test] public static void OrdinaryAutoInput() => Explore(false, false, 20261201);

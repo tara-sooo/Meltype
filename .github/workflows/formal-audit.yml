@@ -243,3 +243,34 @@ jobs:
           path: audit-logs/
           if-no-files-found: warn
           retention-days: 14
+
+  diagnose-n:
+    if: github.repository == 'tara-sooo/Meltype'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+      - name: Baseline exact counterexamples
+        run: |
+          mkdir -p audit-logs
+          cp tools/formal-audit/replay/FormalAuditInputTests.cs src/Meltype.Core.Tests/
+          dotnet build src/Meltype.Core.Tests -c Release
+          dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- FormalAuditInputTests.DiagnoseN | tee audit-logs/n-baseline.txt
+          grep -F 'RESULT display/commit mismatch: displayed=ん; committed=n' audit-logs/n-baseline.txt
+      - name: Trace commit decision and isolate rule 127
+        run: |
+          python3 tools/formal-audit/diagnose_n.py trace
+          dotnet build src/Meltype.Core.Tests -c Release
+          dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- FormalAuditInputTests.DiagnoseN | tee audit-logs/n-trace.txt
+          AUDIT_SKIP_127=1 dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- FormalAuditInputTests.DiagnoseN | tee audit-logs/n-skip127.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: n-root-cause
+          path: audit-logs/
+          retention-days: 14
