@@ -234,6 +234,52 @@ internal static class FormalAuditInputTests
         }
     }
 
+    [Test]
+    public static void NFixRegressions()
+    {
+        var variant = Environment.GetEnvironmentVariable("AUDIT_N_VARIANT") ?? "shared";
+        foreach (var (live, manual, ops) in new (bool, bool, int[])[]
+        {
+            (false, false, [19,26,9,41]), (true,false,[14,16,12,21,9,39]),
+            (true,true,[10,41,9,41])
+        })
+        {
+            var f = new Field(live, manual);
+            foreach (var op in ops.Take(ops.Length-1)) Apply(f, op);
+            var expected = variant == "narrow" ? "ん" : "n";
+            Assert.Equal(expected, f.View?.Text, $"variant={variant}, ops={string.Join(",",ops)}");
+            Apply(f, ops[^1]);
+            Console.WriteLine($"N regression: {string.Join(",",ops)} -> {expected}, match");
+        }
+    }
+
+    [Test]
+    public static void NFixPriorBehavior()
+    {
+        foreach (bool live in new[] { false, true })
+        {
+            foreach (var (prefix, raw, expected) in new (string, string, string)[]
+            { ("hello ", "mata", "mata"), ("", "mine", "みね"), ("", "n", "ん") })
+            {
+                var f = new Field(live, false);
+                f.Before += prefix;
+                f.Type(raw);
+                Console.WriteLine($"prior case: live={live} prefix={prefix} raw={raw} shown={f.View?.Text}");
+                Assert.Equal(expected, f.View?.Text);
+                f.Finish(false);
+            }
+            foreach (var (vk, expected) in new[] { (VirtualKeys.F6, "ん"), (VirtualKeys.F10, "n") })
+            {
+                var f = new Field(live, false);
+                f.Before += "hello ";
+                f.Type("n");
+                f.Key(vk);
+                Assert.Equal(expected, f.View?.Text);
+                f.Finish(false);
+            }
+        }
+    }
+
     [Test] public static void OrdinaryAutoInput() => Explore(false, false, 20261201);
     [Test] public static void OrdinaryLiveInput() => Explore(true, false, 20261202);
     [Test] public static void OrdinaryManualInput() => Explore(false, true, 20261203);
