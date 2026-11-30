@@ -276,7 +276,7 @@ jobs:
           retention-days: 14
 
   candidate-n:
-    if: github.repository == 'tara-sooo/Meltype'
+    if: github.repository == 'tara-sooo/Meltype' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -326,5 +326,44 @@ jobs:
         if: always()
         with:
           name: n-fix-${{ matrix.variant }}
+          path: audit-logs/
+          retention-days: 14
+
+  historical-input-compare:
+    if: github.repository == 'tara-sooo/Meltype'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, shared, narrow]
+    env:
+      AUDIT_N_VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+      - name: Compile same independent observations for each variant
+        run: |
+          mkdir -p audit-logs
+          if [ "$AUDIT_N_VARIANT" != baseline ]; then
+            python3 tools/formal-audit/fix_n_candidate.py "$AUDIT_N_VARIANT"
+          fi
+          git diff -- src/Meltype.Core | tee audit-logs/variant.patch
+          cp tools/formal-audit/replay/FormalAuditInputTests.cs src/Meltype.Core.Tests/
+          dotnet build src/Meltype.Core.Tests -c Release
+      - name: Observe every case without short-circuiting
+        run: |
+          dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- FormalAuditInputTests.CompareHistoricalBehavior | tee audit-logs/historical-input.txt
+          grep -Fx '1/1 passed' audit-logs/historical-input.txt
+          grep '^COMPARE ' audit-logs/historical-input.txt | sed 's/^COMPARE //' > audit-logs/observations.jsonl
+          test "$(wc -l < audit-logs/observations.jsonl)" -eq 88
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: historical-input-${{ matrix.variant }}
           path: audit-logs/
           retention-days: 14

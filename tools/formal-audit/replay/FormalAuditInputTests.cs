@@ -16,14 +16,20 @@ internal static class FormalAuditInputTests
 
     private sealed class Field
     {
-        public string Before = Prefix;
-        public string After = Suffix;
+        private readonly string protectedBefore;
+        private readonly string protectedAfter;
+        public string Before;
+        public string After;
         public CompositionView? View;
         public readonly TestSession Session;
         public int Events;
         public bool Trace;
-        public Field(bool live, bool manual)
+        public Field(bool live, bool manual, bool emptyDocument = false)
         {
+            protectedBefore = emptyDocument ? "" : Prefix;
+            protectedAfter = emptyDocument ? "" : Suffix;
+            Before = protectedBefore;
+            After = protectedAfter;
             Session = new TestSession(() => new Settings
             {
                 LiveConversion = live, AutoDetection = !manual, LearningEnabled = false,
@@ -69,23 +75,23 @@ internal static class FormalAuditInputTests
         }
         private void Preserve()
         {
-            Check(Before.StartsWith(Prefix, StringComparison.Ordinal), "existing prefix modified: " + Before);
-            Check(After.EndsWith(Suffix, StringComparison.Ordinal), "existing suffix modified: " + After);
+            Check(Before.StartsWith(protectedBefore, StringComparison.Ordinal), "existing prefix modified: " + Before);
+            Check(After.EndsWith(protectedAfter, StringComparison.Ordinal), "existing suffix modified: " + After);
         }
 
         public void Key(int vk, char ch = '\0')
         {
             // Avoid deliberate deletion/navigation into the protected neighboring paragraphs.
-            if (View is null && ((vk == VirtualKeys.Back || vk == VirtualKeys.Left) && Before == Prefix ||
-                (vk == 0x2E || vk == VirtualKeys.Right) && After == Suffix)) return;
+            if (View is null && ((vk == VirtualKeys.Back || vk == VirtualKeys.Left) && Before == protectedBefore ||
+                (vk == 0x2E || vk == VirtualKeys.Right) && After == protectedAfter)) return;
             var r = Send(new ImeEvent.KeyPressed(new ImeKey { Vk = vk, Ch = ch }));
             if (!r.Consumed)
             {
-                if (vk == VirtualKeys.Back && Before.Length > Prefix.Length) Before = Before[..^1];
-                else if (vk == 0x2E && After.Length > Suffix.Length) After = After[1..];
-                else if (vk == VirtualKeys.Left && Before.Length > Prefix.Length)
+                if (vk == VirtualKeys.Back && Before.Length > protectedBefore.Length) Before = Before[..^1];
+                else if (vk == 0x2E && After.Length > protectedAfter.Length) After = After[1..];
+                else if (vk == VirtualKeys.Left && Before.Length > protectedBefore.Length)
                 { After = Before[^1..] + After; Before = Before[..^1]; }
-                else if (vk == VirtualKeys.Right && After.Length > Suffix.Length)
+                else if (vk == VirtualKeys.Right && After.Length > protectedAfter.Length)
                 { Before += After[..1]; After = After[1..]; }
                 else if (vk == VirtualKeys.Return) Before += "\n";
                 else if (vk == VirtualKeys.Space) Before += " ";
@@ -125,7 +131,7 @@ internal static class FormalAuditInputTests
         }
 
         public string Shape() =>
-            $"{Session.State.ImeOpen}:{Session.State.LanguageMode}:{View is not null}:{View?.Converting}:{Math.Min(View?.Candidates.Count ?? 0, 3)}:{Math.Min(View?.Clauses?.Count ?? 0, 3)}:{View?.CaretBack > 0}:{Before.Length > Prefix.Length}:{After.Length > Suffix.Length}";
+            $"{Session.State.ImeOpen}:{Session.State.LanguageMode}:{View is not null}:{View?.Converting}:{Math.Min(View?.Candidates.Count ?? 0, 3)}:{Math.Min(View?.Clauses?.Count ?? 0, 3)}:{View?.CaretBack > 0}:{Before.Length > protectedBefore.Length}:{After.Length > protectedAfter.Length}";
     }
 
     private static void Apply(Field f, int op)
@@ -278,6 +284,64 @@ internal static class FormalAuditInputTests
                 f.Finish(false);
             }
         }
+    }
+
+    // Observational comparison: each case has a fresh host, and a failed historical
+    // expectation never prevents later observations. Same test in baseline and both candidates.
+    [Test]
+    public static void CompareHistoricalBehavior()
+    {
+        var errors = new List<string>();
+        foreach (bool live in new[] { false, true })
+        foreach (bool empty in new[] { false, true })
+        foreach (var (label, context, raw, form) in new (string, string, string, int)[]
+        {
+            ("127-field-mata", "field", "mata", 0),
+            ("127-typed-mata", "typed", "mata", 0),
+            ("127-typed-kore", "typed", "kore", 0),
+            ("127-typed-tama", "typed", "tama", 0),
+            ("mine-alone", "none", "mine", 0),
+            ("n-alone", "none", "n", 0),
+            ("n-after-hello", "typed", "n", 0),
+            ("n-F6", "typed", "n", VirtualKeys.F6),
+            ("n-F10", "typed", "n", VirtualKeys.F10),
+            ("n-field-F6", "field", "n", VirtualKeys.F6),
+            ("n-field-F10", "field", "n", VirtualKeys.F10)
+        })
+        foreach (var finish in new[] { "enter", "request" })
+        {
+            var id = $"{label}/live={live}/empty={empty}/{finish}";
+            try
+            {
+                var f = new Field(live, false, empty);
+                if (context == "field") f.Before += "hello ";
+                else if (context == "typed")
+                {
+                    f.Type("hello");
+                    f.Key(VirtualKeys.Space, ' ');
+                }
+                var prefix = f.Before;
+                var prefixView = f.View?.Text;
+                f.Type(raw);
+                if (form != 0) f.Key(form);
+                var before = f.Before;
+                var shown = f.View?.Text;
+                var shownTyped = f.View?.Typed;
+                var beforeAfter = f.After;
+                if (finish == "enter") f.Key(VirtualKeys.Return);
+                else f.Send(new ImeEvent.CommitRequested());
+                var added = f.Before.StartsWith(before, StringComparison.Ordinal) ? f.Before[before.Length..] : null;
+                var record = new { id, prefix, prefixView, before, shown, shownTyped, added, finalBefore = f.Before, finalAfter = f.After, remaining = f.View?.Text,
+                    matches = shown is not null && added == shown && beforeAfter == f.After };
+                Console.WriteLine("COMPARE " + System.Text.Json.JsonSerializer.Serialize(record));
+            }
+            catch (Exception ex)
+            {
+                errors.Add(id + ": " + ex.Message);
+                Console.WriteLine("COMPARE_ERROR " + id + ": " + ex.Message);
+            }
+        }
+        Assert.True(errors.Count == 0, string.Join("; ", errors));
     }
 
     [Test] public static void OrdinaryAutoInput() => Explore(false, false, 20261201);
