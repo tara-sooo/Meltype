@@ -56,6 +56,17 @@ jobs:
           set -e
           test "$rc" -ne 0
           grep -F 'Invariant NoStale is violated' ../../audit-logs/async-mutant.txt
+      - name: Sticky privacy specification and mutation control
+        working-directory: tools/formal-audit
+        run: |
+          java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 2 -config PrivateLearning.cfg PrivateLearning.tla | tee ../../audit-logs/privacy-tlc.txt
+          grep -F 'Model checking completed. No error has been found.' ../../audit-logs/privacy-tlc.txt
+          set +e
+          java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 2 -config PrivateLearning-mutant.cfg PrivateLearning.tla 2>&1 | tee ../../audit-logs/privacy-mutant.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -ne 0
+          grep -F 'Invariant NoPrivateLearning is violated' ../../audit-logs/privacy-mutant.txt
       - name: Z3 arithmetic witness
         if: "!cancelled()"
         run: |
@@ -116,6 +127,18 @@ jobs:
           status=0
           for test in RealHostCapacityAndInvalidEvent MultiplexedSessionsDifferentialFuzz DelayedConversionDoesNotReviveDestroyedField; do
             if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditSessionTests.$test" | tee "audit-logs/$test.txt"; then
+              grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
+            else
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Learning privacy replay and paired observations
+        if: "!cancelled() && steps.replay_build.outcome == 'success'"
+        run: |
+          status=0
+          for test in PublicChoicePositiveControl PrivateChoiceDoesNotChangeLearning PrivateChoiceStaysProtectedAcrossTraitChange PairedPrivateInputsHaveEqualLearningObservations; do
+            if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditLearningTests.$test" | tee "audit-logs/$test.txt"; then
               grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
             else
               status=1
