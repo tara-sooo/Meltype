@@ -16,7 +16,7 @@ Cancel == /\ live /\ live' = FALSE /\ tainted' = FALSE
 Commit == /\ live /\ live' = FALSE /\ tainted' = FALSE
           /\ LET allowed == ~fieldPrivate /\ (DropSticky \/ ~tainted) IN
                 /\ learned' = IF allowed THEN 1 ELSE learned
-                /\ bad' = bad \/ (allowed /\ tainted)
+                /\ bad' = (bad \/ (allowed /\ tainted))
           /\ UNCHANGED fieldPrivate
 Next == (\E p \in BOOLEAN : Change(p)) \/ Start \/ Cancel \/ Commit
 Spec == Init /\ [][Next]_vars
