@@ -117,7 +117,7 @@ jobs:
         if: "!cancelled()"
         run: |
           mkdir -p audit-logs
-          cp tools/formal-audit/replay/FormalAudit{KeyCounter,Session,Learning,Persistence}Tests.cs src/Meltype.Core.Tests/
+          cp tools/formal-audit/replay/FormalAudit{KeyCounter,Session,Learning,Persistence,Input}Tests.cs src/Meltype.Core.Tests/
           dotnet build src/Meltype.Core.Tests -c Release | tee audit-logs/replay-build.txt
       - name: Run replay candidates independently
         if: "!cancelled() && steps.replay_build.outcome == 'success'"
@@ -168,6 +168,18 @@ jobs:
             fi
           done
           exit "$status"
+      - name: Ordinary input state-guided exploration
+        if: "!cancelled() && steps.replay_build.outcome == 'success'"
+        run: |
+          status=0
+          for test in OrdinaryAutoInput OrdinaryLiveInput OrdinaryManualInput OrdinaryManualLiveInput; do
+            if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditInputTests.$test" | tee "audit-logs/$test.txt"; then
+              grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
+            else
+              status=1
+            fi
+          done
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -177,7 +189,7 @@ jobs:
           retention-days: 14
 
   history:
-    if: github.repository == 'tara-sooo/Meltype'
+    if: github.repository == 'tara-sooo/Meltype' && github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
