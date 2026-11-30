@@ -67,6 +67,17 @@ jobs:
           set -e
           test "$rc" -ne 0
           grep -F 'Invariant NoPrivateLearning is violated' ../../audit-logs/privacy-mutant.txt
+      - name: Restore retry specification and implementation-shaped counterexample
+        working-directory: tools/formal-audit
+        run: |
+          java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 2 -config RestoreRetry-safe.cfg RestoreRetry.tla | tee ../../audit-logs/restore-safe.txt
+          grep -F 'Model checking completed. No error has been found.' ../../audit-logs/restore-safe.txt
+          set +e
+          java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 2 -config RestoreRetry-current.cfg RestoreRetry.tla 2>&1 | tee ../../audit-logs/restore-current.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -ne 0
+          grep -F 'Invariant Recoverable is violated' ../../audit-logs/restore-current.txt
       - name: Z3 arithmetic witness
         if: "!cancelled()"
         run: |
@@ -106,7 +117,7 @@ jobs:
         if: "!cancelled()"
         run: |
           mkdir -p audit-logs
-          cp tools/formal-audit/replay/*.cs src/Meltype.Core.Tests/
+          cp tools/formal-audit/replay/FormalAudit{KeyCounter,Session,Learning,Persistence}Tests.cs src/Meltype.Core.Tests/
           dotnet build src/Meltype.Core.Tests -c Release | tee audit-logs/replay-build.txt
       - name: Run replay candidates independently
         if: "!cancelled() && steps.replay_build.outcome == 'success'"
@@ -145,10 +156,78 @@ jobs:
             fi
           done
           exit "$status"
+      - name: Persistence fault injection
+        if: "!cancelled() && steps.replay_build.outcome == 'success'"
+        run: |
+          status=0
+          for test in SingleFileWriteFailurePreservesOriginal FailedRestoreKeepsOriginalBeforeRetry RetryAfterFailedRestoreRetainsOriginalRecoveryCopy SnippetSaveFailureDoesNotReportDurableSuccess; do
+            if dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- "FormalAuditPersistenceTests.$test" | tee "audit-logs/$test.txt"; then
+              grep -Fx '1/1 passed' "audit-logs/$test.txt" || status=1
+            else
+              status=1
+            fi
+          done
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: formal-core-logs
+          path: audit-logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+  history:
+    if: github.repository == 'tara-sooo/Meltype'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before-2272
+            ref: 22b8b7a6890203c1bd8768923966095bf77476b3
+            expected: failure
+          - label: after-2272
+            ref: d83db48f78fc9432571de9d8b4a70c60b0abb14b
+            expected: success
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+          path: historical
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+      - name: Build historical core with independent test
+        run: |
+          cp audit/tools/formal-audit/replay/FormalAuditHistoricalTests.cs historical/src/Meltype.Core.Tests/
+          dotnet build historical/src/Meltype.Core.Tests -c Release
+      - name: Compare historical replay with expected result
+        env:
+          EXPECTED: ${{ matrix.expected }}
+        run: |
+          mkdir -p audit-logs
+          set +e
+          dotnet run --project historical/src/Meltype.Core.Tests -c Release --no-build -- FormalAuditHistoricalTests | tee audit-logs/history.txt
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$EXPECTED" = failure ]; then
+            test "$rc" -eq 1
+            grep -F 'read-failure invariant:' audit-logs/history.txt
+            grep -Fx '0/1 passed' audit-logs/history.txt
+          else
+            test "$rc" -eq 0
+            grep -Fx '1/1 passed' audit-logs/history.txt
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: history-${{ matrix.label }}
           path: audit-logs/
           if-no-files-found: warn
           retention-days: 14
