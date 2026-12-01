@@ -25,7 +25,7 @@ internal static class FormalAuditEditTests
         public CompositionView? View;
         public bool CanRemove = true;
         public int ReadMode; // full, unreadable, four UTF-16 units (scalar-aligned)
-        public int Rewrites, Events, Hidden, Restricted, BracketMoves;
+        public int Rewrites, Events, Hidden, Restricted, BracketMoves, MultiEditBatches, CaretThenEditBatches;
         public Front(bool live)
         {
             var parts = new SessionParts(CompositionTests.Detector, new CompositionTests.FakeConverter(), new CompositionServices())
@@ -56,6 +56,8 @@ internal static class FormalAuditEditTests
                 Field = new ImeField { Before = reported, After = ReadMode == 1 ? null : After,
                     CanRemove = CanRemove, Composing = View is not null },
             }).Result;
+            if (r.Commits.Count > 1) MultiEditBatches++;
+            if (r.Commits.Take(Math.Max(0, r.Commits.Count - 1)).Any(x => x.CaretBack > 0)) CaretThenEditBatches++;
             foreach (var edit in r.Commits)
             {
                 Require(edit.DeleteBefore >= 0 && edit.DeleteBefore <= Before.Length - Left.Length,
@@ -161,6 +163,51 @@ internal static class FormalAuditEditTests
         Console.WriteLine($"edit matrix: cases={cases}, positive rewrites={positive}, restricted cases={restricted}, events={events}");
         Assert.True(positive > 0, "positive control did not exercise rewriting");
     }
+
+    // Seed the known real autocorrection paths rather than waiting for random
+    // words to reach them. Context varies on the preceding line; keep the
+    // local "I love " context used by the upstream sushi/gasuki regression.
+    [Test]
+    public static void TargetedRewriteExploration()
+    {
+        int cases = 0, rewrites = 0, positive = 0, blocked = 0, events = 0, multi = 0, caretThenEdit = 0;
+        foreach (bool live in new[] { false, true })
+        foreach (var pair in new[] { ("sushi\n", "gasuki\n"), ("i ", "want ") })
+        foreach (string prefix in new[] { "", "日本語", "English", "😀", "e\u0301", "[]", "123", "既存🧪" })
+        foreach (int read in new[] { 0, 1, 2 })
+        foreach (bool canRemove in new[] { false, true })
+        foreach (int action in new[] { 0, 1, 2, 3 })
+        {
+            var f = new Front(live);
+            // This changes the editable prefix before any input is composed.
+            f.Before = f.Before.Insert(f.Before.Length - "I love ".Length, prefix + "\n");
+            f.Send(new ImeEvent.CaretMoved(new ImeCaret { Moved = true, PassedKey = 0 }));
+            f.Type(pair.Item1);
+            if (action == 1) f.Send(new ImeEvent.CaretMoved(new ImeCaret { Moved = true, PassedKey = 0 }));
+            if (action == 2) f.ExternalInsert();
+            if (action == 3) f.ExternalCommit();
+            f.ReadMode = read; f.CanRemove = canRemove;
+            int prior = f.Rewrites;
+            try
+            {
+                f.Type(pair.Item2);
+                f.Send(new ImeEvent.CommitRequested());
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"targeted rewrite: live={live}, pair={pair}, prefix={prefix}, read={read}, permission={canRemove}, action={action}: {ex.Message}", ex);
+            }
+            int delta = f.Rewrites - prior;
+            if (read == 0 && canRemove && action == 0) positive += delta;
+            if (!canRemove || read == 1) { blocked++; Assert.Equal(0, delta); }
+            cases++; rewrites += delta; events += f.Events;
+            multi += f.MultiEditBatches; caretThenEdit += f.CaretThenEditBatches;
+        }
+        Console.WriteLine($"targeted rewrite: cases={cases}, rewrites={rewrites}, positive={positive}, blocked={blocked}, events={events}, multiEdit={multi}, caretThenEdit={caretThenEdit}");
+        Assert.Equal(768, cases);
+        Assert.True(positive > 0, "targeted positive control did not exercise rewriting");
+    }
+
     static readonly string[] Words = ["i", "want", "sushi", "gasuki", "hello", "n", "kan", "kyou", "nihongo", "()", "[]", "docs/", "a", "ni", "desu", "1", ".", ","];
     static void Apply(Front f, int op)
     {
