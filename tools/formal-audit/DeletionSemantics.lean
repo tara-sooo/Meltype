@@ -510,4 +510,203 @@ theorem family_mismatch :
 #print axioms no_unconditional_refinement
 #print axioms family_mismatch
 
+
+-- Stage 11: independent suffix proof and boundary-aware repair.
+-- The original counterexample and the original implementation model remain
+-- unchanged. The repair uses the last unit of the whole stored reading;
+-- the specification uses the suffix selected by the Japanese segment.
+
+theorem alignedTail_suffix (units : List Unit) (start : Nat) (tail : List Unit)
+    (h : alignedTail units start = some tail) :
+    ∃ pre, units = pre ++ tail := by
+  induction units generalizing start with
+  | nil =>
+    cases start with
+    | zero =>
+      have ht : ([] : List Unit) = tail := Option.some.inj h
+      exact ⟨[], ht⟩
+    | succ n => simp [alignedTail] at h
+  | cons x xs ih =>
+    cases start with
+    | zero =>
+      exact ⟨[], Option.some.inj h⟩
+    | succ n =>
+      simp only [alignedTail] at h
+      split at h
+      · contradiction
+      · obtain ⟨pre, he⟩ := ih _ h
+        exact ⟨x :: pre, by simp [he]⟩
+
+theorem getLast_append_unit (pre : List Unit) (u : Unit) (tail : List Unit) :
+    (pre ++ u :: tail).getLast? = (u :: tail).getLast? := by
+  induction pre with
+  | nil => rfl
+  | cons x xs ih =>
+    cases xs with
+    | nil => rfl
+    | cons y ys => exact ih
+
+theorem alignedTail_last (units : List Unit) (start : Nat) (u : Unit) (tail : List Unit)
+    (h : alignedTail units start = some (u :: tail)) :
+    units.getLast? = (u :: tail).getLast? := by
+  obtain ⟨pre, he⟩ := alignedTail_suffix units start (u :: tail) h
+  rw [he]
+  exact getLast_append_unit pre u tail
+
+def repairedWidth (s : State) (m : Mode) : Nat :=
+  if !(read s).pending.isEmpty then coreWidth s m
+  else match m with
+    | .autoJapanese start =>
+      match alignedTail (read s).units start with
+      | some (_ :: _) => lastWidth (read s)
+      | _ => coreWidth s m
+    | _ => coreWidth s m
+
+def repairedDelete (s : State) (m : Mode) := erase (typed s) (repairedWidth s m)
+def repairedBack (s : State) (m : Mode) := advance s (repairedWidth s m)
+
+-- Universal over every modeled state, every nonempty aligned Japanese
+-- suffix, and arbitrary token lengths (not an enumerated set of inputs).
+theorem repaired_aligned (s : State) (start : Nat) (u : Unit) (tail : List Unit)
+    (h : alignedTail (read s).units start = some (u :: tail))
+    (hp : (read s).pending = []) :
+    repairedWidth s (.autoJapanese start) = specWidth s (.autoJapanese start) := by
+  have e := alignedTail_last (read s).units start u tail h
+  simp [repairedWidth, specWidth, tailReading, h, hp, lastWidth, e]
+
+theorem repaired_aligned_transition (s : State) (start : Nat) (u : Unit) (tail : List Unit)
+    (h : alignedTail (read s).units start = some (u :: tail))
+    (hp : (read s).pending = []) :
+    repairedBack s (.autoJapanese start) = specBack s (.autoJapanese start) := by
+  unfold repairedBack specBack
+  rw [repaired_aligned s start u tail h hp]
+
+-- Inside-unit splits are important for mixed English/Japanese input.
+-- The repair intentionally leaves this branch and its pending fallback
+-- unchanged. Equality with the independent fragment specification is
+-- proved when the fragment has a complete, nonempty reading.
+theorem repaired_split_unchanged (s : State) (start : Nat)
+    (h : alignedTail (read s).units start = none) :
+    repairedWidth s (.autoJapanese start) = coreWidth s (.autoJapanese start) := by
+  simp [repairedWidth, h]
+
+theorem repaired_split_complete (s : State) (start : Nat)
+    (h : alignedTail (read s).units start = none)
+    (hp : (read s).pending.isEmpty = true)
+    (hu : (read s).units.isEmpty = false)
+    (hfp : (parse ((typed s).drop start)).pending.isEmpty = true)
+    (hfu : (parse ((typed s).drop start)).units.isEmpty = false) :
+    repairedWidth s (.autoJapanese start) = specWidth s (.autoJapanese start) := by
+  rw [repaired_split_unchanged s start h]
+  simp [coreWidth, specWidth, tailReading, h, hp, hu, hfp, hfu]
+
+theorem repaired_pending_unchanged (s : State) (m : Mode)
+    (h : (read s).pending.isEmpty = false) :
+    repairedWidth s m = coreWidth s m := by
+  simp [repairedWidth, h]
+
+theorem repaired_other_modes (s : State) :
+    repairedWidth s .kana = coreWidth s .kana ∧
+    repairedWidth s .english = coreWidth s .english ∧
+    repairedWidth s .autoEnglish = coreWidth s .autoEnglish := by
+  simp [repairedWidth]
+
+-- A cursor split: deletion on the left cannot change the right raw keys.
+-- This is a compositional specification of the split, not a proof of C#
+-- WithBeforeCaret or of live converter state.
+def cursorBack (s : State) (right : List Char) (m : Mode) : State × List Char :=
+  (repairedBack s m, right)
+
+theorem cursor_right_preserved (s : State) (right : List Char) (m : Mode) :
+    (cursorBack s right m).2 = right := rfl
+
+-- Under-deletion is not the only failure: retained n followed by a vowel
+-- or a y-mora can be over-deleted. A retained geminate has a similar risk.
+def nVowel : State := append retained "a".toList
+def nYouon : State := append retained "ya".toList
+def geminateKept : State := coreBack ⟨[], "kka".toList⟩ .kana
+def geminateVowel : State := append geminateKept "a".toList
+
+theorem repair_known_witness :
+    repairedWidth witness (.autoJapanese 0) = 2 ∧
+    repairedDelete witness (.autoJapanese 0) = "n".toList := by decide
+
+theorem n_vowel_overdelete :
+    specWidth nVowel (.autoJapanese 0) = 1 ∧
+    coreWidth nVowel (.autoJapanese 0) = 2 ∧
+    repairedDelete nVowel (.autoJapanese 0) = "n".toList ∧
+    coreDelete nVowel (.autoJapanese 0) = [] := by decide
+
+theorem n_y_overdelete :
+    specWidth nYouon (.autoJapanese 0) = 2 ∧
+    coreWidth nYouon (.autoJapanese 0) = 3 ∧
+    repairedDelete nYouon (.autoJapanese 0) = "n".toList ∧
+    coreDelete nYouon (.autoJapanese 0) = [] := by decide
+
+theorem geminate_overdelete :
+    specWidth geminateVowel (.autoJapanese 0) = 1 ∧
+    coreWidth geminateVowel (.autoJapanese 0) = 2 ∧
+    repairedDelete geminateVowel (.autoJapanese 0) = "k".toList ∧
+    coreDelete geminateVowel (.autoJapanese 0) = [] := by decide
+
+-- A naive "always use the last stored unit" fix regresses known mixed
+-- boundaries. These are conditional on the named lattice split.
+theorem mixed_medals :
+    lastWidth (read ⟨[], "medalsha".toList⟩) = 3 ∧
+    repairedWidth ⟨[], "medalsha".toList⟩ (.autoJapanese 6) = 2 := by decide
+theorem mixed_python :
+    lastWidth (read ⟨[], "pythonno".toList⟩) = 1 ∧
+    repairedWidth ⟨[], "pythonno".toList⟩ (.autoJapanese 6) = 2 := by decide
+
+-- Derive a finite family of candidates from actual parser rules and
+-- deletion transitions, rather than assuming the deleted widths.
+-- Core independently checks the precise antecedent, including the actual
+-- selected segment. Nonmatching antecedents are not product bugs.
+def charsString (xs : List Char) : String :=
+  String.intercalate "" (xs.map String.singleton)
+
+def unitSignature (r : Reading) : String :=
+  String.intercalate "|" (r.units.map (fun u => charsString u.raw ++ ":" ++ u.kana))
+
+def scanSeeds : List String := ["nka","kka","ssa","matcha","kitte","ffu","ppa","ttya"]
+def candidateRows : List String :=
+  scanSeeds.flatMap fun seedText =>
+    let kept := coreBack ⟨[], seedText.toList⟩ .kana
+    spellings.filterMap fun p =>
+      let s := append kept p.1.toList
+      let r := read s
+      let old := coreWidth s (.autoJapanese 0)
+      let expect := specWidth s (.autoJapanese 0)
+      if r.pending.isEmpty && old != expect && !kept.kept.isEmpty then
+        some (String.intercalate "\t" [seedText,p.1,unitSignature r,
+          charsString (typed s),toString old,toString expect,
+          charsString (coreDelete s (.autoJapanese 0)),
+          charsString (repairedDelete s (.autoJapanese 0))])
+      else none
+
+#print axioms alignedTail_suffix
+#print axioms alignedTail_last
+#print axioms repaired_aligned
+#print axioms repaired_aligned_transition
+#print axioms repaired_split_unchanged
+#print axioms repaired_split_complete
+#print axioms repaired_pending_unchanged
+#print axioms repaired_other_modes
+#print axioms cursor_right_preserved
+#print axioms repair_known_witness
+#print axioms n_vowel_overdelete
+#print axioms n_y_overdelete
+#print axioms geminate_overdelete
+#print axioms mixed_medals
+#print axioms mixed_python
+
 end DeletionSemantics
+
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | [path] =>
+    let rows := DeletionSemantics.candidateRows
+    IO.FS.writeFile path (String.intercalate "\n" rows ++ "\n")
+    IO.println s!"formal scan: states={DeletionSemantics.scanSeeds.length * DeletionSemantics.spellings.length} candidates={rows.length}"
+    return if rows.isEmpty then 1 else 0
+  | _ => throw (IO.userError "usage: lean --run DeletionSemantics.lean candidates.tsv")

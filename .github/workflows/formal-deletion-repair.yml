@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Meltype Contributors
+name: Formal deletion repair
+on:
+  push:
+    branches: [formal-audit]
+    paths:
+      - 'tools/formal-audit/DeletionSemantics.lean'
+      - 'tools/formal-audit/apply-deletion-repair.py'
+      - 'tools/formal-audit/replay/FormalAuditDeletionRepairTests.cs'
+      - '.github/workflows/formal-deletion-repair.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'tara-sooo/Meltype'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+      - name: Install pinned Lean
+        run: |
+          mkdir -p audit-logs
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/lean.tar.zst" https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Prove repair and generate candidate sequences
+        run: |
+          lean -DwarningAsError=true --run tools/formal-audit/DeletionSemantics.lean audit-logs/candidates.tsv | tee audit-logs/proof.txt
+          if grep -F 'sorryAx' audit-logs/proof.txt; then exit 1; fi
+          test -s audit-logs/candidates.tsv
+      - name: Replay baseline against formal candidates
+        env:
+          AUDIT_DELETE_PHASE: baseline
+        run: |
+          cp tools/formal-audit/replay/FormalAuditDeletionRepairTests.cs src/Meltype.Core.Tests/
+          export AUDIT_DELETE_CANDIDATES="$PWD/audit-logs/candidates.tsv"
+          dotnet run --project src/Meltype.Core.Tests -c Release -- FormalAuditDeletionRepairTests | tee audit-logs/baseline.txt
+          grep -Fx '2/2 passed' audit-logs/baseline.txt
+      - name: Apply candidate in disposable checkout and replay
+        env:
+          AUDIT_DELETE_PHASE: repaired
+        run: |
+          python3 tools/formal-audit/apply-deletion-repair.py
+          git diff -- src/Meltype.Core/Composition/CompositionText.cs > audit-logs/repair.diff
+          export AUDIT_DELETE_CANDIDATES="$PWD/audit-logs/candidates.tsv"
+          dotnet run --project src/Meltype.Core.Tests -c Release -- FormalAuditDeletionRepairTests | tee audit-logs/repaired.txt
+          grep -Fx '2/2 passed' audit-logs/repaired.txt
+      - name: Run all tracked regression tests with candidate
+        run: |
+          rm src/Meltype.Core.Tests/FormalAuditDeletionRepairTests.cs
+          dotnet run --project src/Meltype.Core.Tests -c Release | tee audit-logs/normal.txt
+          grep -Fx '1118/1118 passed' audit-logs/normal.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: formal-deletion-repair-logs
+          path: audit-logs/
+          retention-days: 30
