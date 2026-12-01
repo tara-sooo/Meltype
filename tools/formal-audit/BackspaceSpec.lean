@@ -37,9 +37,7 @@ theorem no_resurrection (s : Input) (w : Nat)
 
 theorem progress (s : Input) (w : Nat) (h : rank s > 0) :
     rank (back s w) < rank s := by
-  cases hs : s.selecting <;> simp [back, rank, hs, List.length_drop] at *
-  · omega
-  · omega
+  cases hs : s.selecting <;> simp [back, rank, hs, List.length_drop] at * <;> omega
 
 theorem empty_stays_empty (s : Input) (w : Nat)
     (h : s.leftRev = []) (hs : s.selecting = false) :
