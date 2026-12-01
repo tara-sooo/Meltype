@@ -51,7 +51,7 @@ internal static class FormalAuditDeletionRepairTests
             }
         }
         Console.WriteLine($"repair bridge: phase={repaired} rows={rows} exact={exact} under={under} over={over} mismatches={mismatch} seedFamilies={string.Join(",", families.Order())}");
-        Assert.True(rows > 0 && exact > 0 && under > 0 && over > 0);
+        Assert.True(rows > 0 && exact > 0 && under > 0 && over > 0, "Both under- and over-deletion must have matching Core antecedents");
         Assert.Equal(0, mismatch);
     }
 
@@ -93,8 +93,8 @@ internal static class FormalAuditDeletionRepairTests
             Console.WriteLine($"PUBLIC_REPAIR phase={repaired} live={live} auto={auto} {seed}+BS+{suffix}+BS kept={kept} before={before} after={after} expected={wanted} applies={applies}");
         }
         Console.WriteLine($"public repair: phase={repaired} applicable={cases} wrong={wrong}");
-        Assert.True(cases >= 20);
+        Assert.True(cases >= 20, "Public traces must exercise the Japanese display path");
         if (repaired) Assert.Equal(0, wrong);
-        else Assert.True(wrong > 0);
+        else Assert.True(wrong > 0, "Baseline must reproduce at least one failure");
     }
 }
