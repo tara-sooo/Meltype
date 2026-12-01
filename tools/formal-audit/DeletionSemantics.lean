@@ -295,13 +295,13 @@ structure Reading where
 def raw (r : Reading) : List Char := r.units.flatMap Unit.raw ++ r.pending
 
 def consonant (c : Char) : Bool :=
-  c >= 'a' && c <= 'z' && !(['a','i','u','e','o'].contains c)
+  decide ('a' ≤ c ∧ c ≤ 'z') && !(['a','i','u','e','o'].contains c)
 
 def hasPrefix (a b : List Char) : Bool := b.take a.length == a
 
 def longest (keys : List Char) : Option (String × String) :=
   spellings.foldl (fun best p =>
-    if hasPrefix p.1.toList keys && p.1.length > (best.map (fun x => x.1.length)).getD 0
+    if hasPrefix p.1.toList keys && decide (p.1.length > (best.map (fun x => x.1.length)).getD 0)
     then some p else best) none
 
 def waiting (keys : List Char) : Bool :=
@@ -323,7 +323,7 @@ def geminate : List Char → Bool
 -- Fuel is the raw key count, not an externally supplied deletion width.
 def parseFuel : Nat → List Char → Reading
   | 0, keys => ⟨[], keys⟩
-  | fuel+1, [] => ⟨[], []⟩
+  | _fuel+1, [] => ⟨[], []⟩
   | fuel+1, c :: cs =>
     let keys := c :: cs
     let n := nWidth keys
@@ -338,7 +338,7 @@ def parseFuel : Nat → List Char → Reading
 
 def parse (keys : List Char) : Reading := parseFuel keys.length keys
 
--- A preserved hasPrefix corresponds to TypedKey.Kept/KeptRaw. The remainder
+-- A preserved prefix corresponds to TypedKey.Kept/KeptRaw. The remainder
 -- is read afresh. This models the relevant reachable subset of KeepUnits:
 -- a completed one-key kana can be retained even if its lookahead is removed.
 structure State where
