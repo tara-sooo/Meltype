@@ -82,7 +82,7 @@ def mainImpl (path : String) : IO UInt32 := do
   let mut batchDiff := 0
   let mut mutations := 0
   for line in lines do
-    if line.trimAscii.toString.isEmpty then continue
+    if line.isEmpty then continue
     let parsed := Json.parse line >>= fun j => (fromJson? j : Except String Case)
     let c ← match parsed with
       | .ok x => pure x
