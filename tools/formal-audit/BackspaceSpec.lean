@@ -12,7 +12,7 @@ structure Input where
   leftRev : List Nat
   right : List Nat
   selecting : Bool
-  deriving FromJson, BEq, Repr
+  deriving FromJson, BEq, DecidableEq, Repr
 
 def back (s : Input) (width : Nat) : Input :=
   if s.selecting then { s with selecting := false }
