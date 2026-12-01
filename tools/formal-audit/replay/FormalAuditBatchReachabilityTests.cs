@@ -124,7 +124,7 @@ internal static class FormalAuditBatchReachabilityTests
                 {
                     case 0: f.Tap(VirtualKeys.Return, explicitRelease, shift: true); break;
                     case 1: f.Type("gasuki", explicitRelease); break;
-                    case 2: if (f.View is { Candidates.Count: > 0 }) f.Send(new ImeEvent.CandidateClicked(0, true)); break;
+                    case 2: if (f.View is { Candidates.Count: > 0 }) f.Send(new ImeEvent.CandidateClicked(0) { CommitThroughClause = true }); break;
                     case 3: f.Send(new ImeEvent.AlphanumericModeSelected()); f.Type("ka", explicitRelease); f.Wait(); f.Tap(VirtualKeys.Return, explicitRelease); break;
                     case 4: f.Down(VirtualKeys.Convert, explicitRelease); f.Down('W', explicitRelease); if (explicitRelease) { f.Up('W'); f.Up(VirtualKeys.Convert); } break;
                     case 5: f.Down('K', explicitRelease); f.Down('A', explicitRelease); if (explicitRelease) { f.Up('A'); f.Up('K'); } break;
