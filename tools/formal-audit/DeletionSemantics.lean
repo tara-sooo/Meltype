@@ -4,6 +4,9 @@ import Lean
 
 namespace DeletionSemantics
 
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+
 -- Source-derived standard composition spelling table (no custom dictionary).
 -- RomajiDetector.Table followed by CompositionTable, later spelling wins.
 def spellings : List (String × String) := [
@@ -294,16 +297,16 @@ def raw (r : Reading) : List Char := r.units.flatMap Unit.raw ++ r.pending
 def consonant (c : Char) : Bool :=
   c >= 'a' && c <= 'z' && !(['a','i','u','e','o'].contains c)
 
-def prefix (a b : List Char) : Bool := b.take a.length == a
+def hasPrefix (a b : List Char) : Bool := b.take a.length == a
 
 def longest (keys : List Char) : Option (String × String) :=
   spellings.foldl (fun best p =>
-    if prefix p.1.toList keys && p.1.length > (best.map (fun x => x.1.length)).getD 0
+    if hasPrefix p.1.toList keys && p.1.length > (best.map (fun x => x.1.length)).getD 0
     then some p else best) none
 
 def waiting (keys : List Char) : Bool :=
   keys == ['n'] || keys == ['t','c'] ||
-  spellings.any (fun p => prefix keys p.1.toList)
+  spellings.any (fun p => hasPrefix keys p.1.toList)
 
 def nWidth : List Char → Nat
   | 'n' :: 'n' :: _ => 2
@@ -324,7 +327,7 @@ def parseFuel : Nat → List Char → Reading
   | fuel+1, c :: cs =>
     let keys := c :: cs
     let n := nWidth keys
-    let emit := fun (w : Nat) (kana : String) =>
+    let emit (w : Nat) (kana : String) : Reading :=
       let r := parseFuel fuel (keys.drop w)
       ⟨⟨keys.take w, kana⟩ :: r.units, r.pending⟩
     if n > 0 then emit n "ん"
@@ -335,7 +338,7 @@ def parseFuel : Nat → List Char → Reading
 
 def parse (keys : List Char) : Reading := parseFuel keys.length keys
 
--- A preserved prefix corresponds to TypedKey.Kept/KeptRaw. The remainder
+-- A preserved hasPrefix corresponds to TypedKey.Kept/KeptRaw. The remainder
 -- is read afresh. This models the relevant reachable subset of KeepUnits:
 -- a completed one-key kana can be retained even if its lookahead is removed.
 structure State where
@@ -424,17 +427,41 @@ theorem strict_progress (keys : List Char) (w : Nat)
   rw [erase_length]
   omega
 
--- Retain a one-key nonliteral kana when deletion removes its lookahead.
--- This specialized transition is valid for the witness family n + mora.
--- The full materialization/settlement machinery is not modeled here.
-def retainN (s : State) : State :=
-  let r := read s
-  match r.units with
-  | u :: _ => if u.raw == ['n'] && u.kana == "ん" then ⟨[u], []⟩ else ⟨[], []⟩
-  | [] => ⟨[], []⟩
+-- The next state is computed from the deletion result, not prescribed by
+-- the witness. Keep every complete unit before the deletion boundary,
+-- then preserve a one-key nonliteral kana if re-reading would change it.
+-- The kept-prefix representation abstracts earlier stable units; it is
+-- not an exact implementation of arbitrary Settlement/KeepUnits histories.
+def completePrefix : List Unit → Nat → List Unit
+  | [], _ => []
+  | u :: us, n =>
+    if u.raw.length ≤ n then u :: completePrefix us (n - u.raw.length)
+    else []
+
+def unitsRaw (us : List Unit) : List Char := us.flatMap Unit.raw
+
+def keepBoundary (us reread : List Unit) : Nat :=
+  ((us.zipIdx).foldl (fun cut (u,i) =>
+    if u.raw.length == 1 && u.kana.toList != u.raw &&
+       reread[i]? != some u then i+1 else cut) 0)
+
+def advance (s : State) (width : Nat) : State :=
+  let remaining := erase (typed s) width
+  let old := read s
+  let existing := completePrefix s.kept remaining.length
+  let base : State := ⟨existing, remaining.drop (unitsRaw existing).length⟩
+  if !old.pending.isEmpty then base
+  else
+    let whole := completePrefix old.units remaining.length
+    let keep := max existing.length (keepBoundary whole (read base).units)
+    let kept := whole.take keep
+    ⟨kept, remaining.drop (unitsRaw kept).length⟩
+
+def coreBack (s : State) (m : Mode) : State := advance s (coreWidth s m)
+def specBack (s : State) (m : Mode) : State := advance s (specWidth s m)
 
 def seed : State := ⟨[], "nka".toList⟩
-def retained : State := retainN seed
+def retained : State := coreBack seed .kana
 def witness : State := append retained "na".toList
 
 -- Derive a reachable-shaped sequence through a parser, not a supplied width:
@@ -442,6 +469,7 @@ def witness : State := append retained "na".toList
 -- Actual auto-Japanese lattice reachability is checked separately in Core.
 example : (read seed).units = [⟨"n".toList, "ん"⟩, ⟨"ka".toList, "か"⟩] := by decide
 example : specDelete seed .kana = typed retained := by decide
+example : retained = ⟨[⟨"n".toList, "ん"⟩], []⟩ := by decide
 example : (read witness).units = [⟨"n".toList, "ん"⟩, ⟨"na".toList, "な"⟩] := by decide
 example : (parse (typed witness)).units = [⟨"nn".toList, "ん"⟩, ⟨"a".toList, "あ"⟩] := by decide
 
@@ -452,13 +480,17 @@ theorem witness_retained_difference :
     specDelete witness (.autoJapanese 0) = "n".toList ∧
     coreDelete witness (.autoJapanese 0) = "nn".toList := by decide
 
+theorem witness_after_reading :
+    (read (specBack witness (.autoJapanese 0))).pending = [] ∧
+    (read (coreBack witness (.autoJapanese 0))).pending = ['n'] := by decide
+
 theorem no_unconditional_refinement :
     ¬ (∀ s : State, ∀ m : Mode, specDelete s m = coreDelete s m) := by
   intro h
   have bad := h witness (.autoJapanese 0)
   have hs := witness_retained_difference
   rw [hs.1, hs.2] at bad
-  contradiction
+  exact (by decide : "n".toList ≠ "nn".toList) bad
 
 -- An exhaustive finite family of preserved-n plus n-vowel suffixes is
 -- reduced by the kernel. Each is a concrete member of the model, not a
@@ -474,6 +506,7 @@ theorem family_mismatch :
 #print axioms strict_progress
 #print axioms witness_widths
 #print axioms witness_retained_difference
+#print axioms witness_after_reading
 #print axioms no_unconditional_refinement
 #print axioms family_mismatch
 
