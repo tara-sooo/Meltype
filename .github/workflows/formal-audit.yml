@@ -507,3 +507,53 @@ jobs:
           name: batch-reachability-logs
           path: audit-logs/
           retention-days: 14
+
+  backspace-spec:
+    if: github.repository == 'tara-sooo/Meltype'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+      - name: Install Lean 4.19.0 and check Backspace specification
+        run: |
+          mkdir -p audit-logs
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/lean.tar.zst" https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Prove deletion invariants
+        run: |
+          lean --version | tee audit-logs/lean-version.txt
+          lean -DwarningAsError=true tools/formal-audit/BackspaceSpec.lean | tee audit-logs/proof.txt
+          if grep -F 'sorryAx' audit-logs/proof.txt; then exit 1; fi
+      - name: Build Core deletion probes
+        id: build
+        if: "!cancelled()"
+        run: |
+          cp tools/formal-audit/replay/FormalAuditBackspaceTests.cs src/Meltype.Core.Tests/
+          dotnet build src/Meltype.Core.Tests -c Release | tee audit-logs/build.txt
+      - name: Export actual deletion transitions
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: |
+          export AUDIT_BACKSPACE_CASES="$PWD/audit-logs/deletion.jsonl"
+          dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- FormalAuditBackspaceTests.ExportDeletionVectors | tee audit-logs/deletion.txt
+          grep -Fx '1/1 passed' audit-logs/deletion.txt
+      - name: Compare recorded transitions against Lean
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: |
+          lean -DwarningAsError=true --run tools/formal-audit/BackspaceSpec.lean audit-logs/deletion.jsonl | tee audit-logs/bridge.txt
+      - name: Public event deletion and empty state checks
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: |
+          dotnet run --project src/Meltype.Core.Tests -c Release --no-build -- FormalAuditBackspaceTests.PublicBackspaceDrain | tee audit-logs/public.txt
+          grep -Fx '1/1 passed' audit-logs/public.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: backspace-spec-logs
+          path: audit-logs/
+          retention-days: 14
